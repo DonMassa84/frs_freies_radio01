@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Archivbrücke · Sendezeiten prüfen</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:980px;padding:5vw 4vw;background:#091628;color:#f5f8ff;font:16px/1.5 system-ui}a,small,strong{color:#65e8d2}h1{font-size:clamp(2rem,6vw,4rem);line-height:1.04;letter-spacing:-.05em;margin:28px 0 14px}p{color:#bbccdf;max-width:70ch}section{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:24px 0}article{padding:16px;background:#142941;border-radius:12px;flex:1;min-width:120px}strong{display:block;font-size:2rem}input,select,button,textarea{font:inherit;background:#142941;color:inherit;padding:10px;border:1px solid #456080;border-radius:8px;max-width:100%}button{cursor:pointer}button:hover,button.primary{background:#65e8d2;color:#09212b}textarea{width:100%;font:14px/1.7 monospace}summary{cursor:pointer}li{display:grid;grid-template-columns:1fr 2fr 2fr 1fr;gap:12px;border-top:1px solid #30435b;padding:16px 0;overflow-wrap:anywhere}ul{padding:0}b{color:#ffbf78}small{font-size:.9rem}progress{width:100%;accent-color:#65e8d2} @media(max-width:650px){li{grid-template-columns:1fr 1fr}}
+</style>
+<a href="index.html">← Projektportal</a>
+<h1>Passt der Mitschnitt?</h1>
+<small>ARCHIVBRÜCKE &nbsp; / &nbsp; SYNTHETISCHE DEMO</small>
+<p>Vergleiche jede Sendestunde mit dem Dateinamen. Zwei Stunden einer Sendung stehen in zwei Zeilen. Die Demo prüft nur Verweise und lädt kein Audio.</p>
+<details><summary>CSV-Beispiel bearbeiten</summary>
+<p>Nur erfundene Daten verwenden. Eine Stunde pro Zeile, lokale Zeit mit UTC-Versatz. Einfaches Kommaformat ohne Anführungszeichen oder Kommas im Titel. Leeres Dateifeld simuliert einen fehlenden Verweis. Alles bleibt im Browser.</p>
+<textarea id="csv" rows="8" aria-label="CSV-Testdaten" spellcheck="false"></textarea>
+<section><button class="primary" id="run">CSV prüfen</button><button id="reset">Beispiel laden</button></section>
+<div role="alert" id="error"></div></details>
+<section id="stats" aria-live="polite"></section>
+<progress id="ratio" aria-label="Anteil passender Verweise"></progress>
+<section><input type="search" id="query" placeholder="Titel oder Datei suchen" aria-label="Suche">
+<select id="series" aria-label="Sendereihe"></select>
+<input type="date" id="day" aria-label="Sendetag">
+<button id="clear">Alle zeigen</button></section>
+<ul id="results"></ul>
+<button id="save">Prüfbericht laden (JSON, gesamte Stichprobe)</button>
+<script>
+const $ = id => document.getElementById(id)
+const sample = `timestamp,title,file_path
+2026-01-15T10:00:00+01:00,Studiolicht,20260115-1000.mp3
+2026-01-15T11:00:00+01:00,Studiolicht,20260115-1100.mp3
+2026-01-15T16:00:00+01:00,Klanginsel,
+2026-01-16T08:00:00+01:00,Morgenblau,20260116-0900.mp3
+2026-01-16T12:00:00+01:00,Testfunk,20260116-1200.mp3
+2026-01-16T12:00:00+01:00,Testfunk,20260116-1200.mp3`
+let rows = [], report
+function parse(text){
+  const lines = text.trim().split(/\r?\n/)
+  if(lines.shift() !== 'timestamp,title,file_path' || !lines.length || lines.length>500)
+    throw Error('Kopfzeile wie im Beispiel und 1 bis 500 Zeilen erforderlich.')
+  const counts = new Map()
+  const data = lines.map((line,i)=>{
+    const fields = line.split(',').map(s=>s.trim())
+    const [time,title,file] = fields
+    if(fields.length!==3 || !title || line.includes('"') ||
+       !/^\d{4}-\d\d-\d\dT\d\d:\d\d:00[+-]\d\d:\d\d$/.test(time) ||
+       !Number.isFinite(Date.parse(time)) || time.slice(11,13)>23 ||
+       new Date(time.slice(0,10)).toISOString().slice(0,10)!==time.slice(0,10))
+      throw Error('CSV-Zeile '+(i+2)+' prüfen.')
+    const slot = time.slice(0,10).replaceAll('-','')+'-'+time.slice(11,16).replace(':','')
+    counts.set(slot,(counts.get(slot)||0)+1)
+    return {time,title,file,slot}
+  })
+  return data.map(r=>({...r,status:counts.get(r.slot)>1?'Doppelt':!r.file?'Fehlt':
+      r.file===r.slot+'.mp3'?'Passend':'Abweichung'}))
+}
+function render(){
+  const q = $('query').value.toLowerCase()
+  $('results').replaceChildren()
+  for(const r of rows){
+    if(!r.time.startsWith($('day').value) || ($('series').value && $('series').value!==r.title) ||
+       !(r.title+' '+r.file).toLowerCase().includes(q)) continue
+    const li = document.createElement('li')
+    for(const value of [r.time.slice(0,16).replace('T',' '),r.title,r.file||'—',r.status]){
+      const cell = document.createElement('span')
+      cell.textContent = value
+      li.append(cell)
+    }
+    li.lastChild.style.color = r.status==='Passend'?'#65e8d2':'#ffbf78'
+    $('results').append(li)
+  }
+  if(!$('results').children.length) $('results').textContent='Keine Treffer'
+}
+function clearFilters(){
+  for(const id of ['query','series','day']) $(id).value=''
+  render()
+}
+function run(){
+  $('error').textContent=''
+  try { rows=parse($('csv').value) }
+  catch(e){ $('error').textContent=e.message; rows=[] }
+  $('save').disabled=!rows.length
+  $('series').replaceChildren(new Option('Alle Reihen',''))
+  for(const title of new Set(rows.map(r=>r.title))) $('series').add(new Option(title,title))
+  $('stats').replaceChildren()
+  report={demo:true,audioChecked:false,total:rows.length,counts:{}}
+  for(const label of ['Passend','Fehlt','Abweichung','Doppelt']){
+    const box=document.createElement('article')
+    const n=document.createElement('strong')
+    n.textContent=report.counts[label]=rows.filter(r=>r.status===label).length
+    box.append(n,label)
+    $('stats').append(box)
+  }
+  $('ratio').max=rows.length||1
+  $('ratio').value=report.counts.Passend
+  clearFilters()
+}
+$('save').onclick=()=>{
+  const link=document.createElement('a')
+  link.download='archiv-demo.json'
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}))
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+for(const id of ['query','series','day']) $(id).oninput=render
+$('clear').onclick=clearFilters
+$('run').onclick=run
+$('reset').onclick=()=>{ $('csv').value=sample; run() }
+$('reset').click()
+</script></html>
